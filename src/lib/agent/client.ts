@@ -99,7 +99,9 @@ function getPatchFields(part: AgentToolPart): string[] {
   if (plan.success) return plan.data.entries.map((entry) => formatTableDate(entry.date));
 
   const halfDayReport = halfDayReportPatchSchema.safeParse(part.output.patch);
-  if (halfDayReport.success) return halfDayReport.data.reports.map((item) => `${formatTableDate(item.date)} 보고서`);
+  if (halfDayReport.success) {
+    return halfDayReport.data.report === undefined ? [] : Object.keys(halfDayReport.data.report).filter((field) => field !== 'step').map((field) => PATCH_FIELD_LABELS[field] ?? field);
+  }
 
   return [];
 }
@@ -493,16 +495,16 @@ export function getHalfDayPatches(messages: UIMessage[]): HalfDayPatch[] {
 
 /** 에이전트에게 보낼 반일 신청서 현황. 폼과 같은 값을 그대로 보낸다. */
 export function toHalfDayContext(draft: ApplicationDraft): HalfDayDraftContext {
+  // 사진 참조는 에이전트가 쓸 일이 없다. 글만 보낸다.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { photos: _photos, ...report } = draft.halfDay.report;
   return {
     id: draft.id,
     title: draft.title,
     studentIds: draft.studentIds,
-    // 사진 참조는 에이전트가 쓸 일이 없다. 글만 보낸다.
     halfDay: {
       ...draft.halfDay,
-      reports: Object.fromEntries(
-        Object.entries(draft.halfDay.reports).map(([date, report]) => [date, { ...report, photos: undefined }])
-      ),
+      report,
     },
   };
 }

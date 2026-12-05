@@ -358,7 +358,10 @@ export default function GeneratorForm() {
 
   const handleDeleteTrip = (id: string) => {
     removeChatsOf(id);
-    const photoIds = Object.values(drafts[id]?.halfDay?.reports ?? {}).flatMap((report) => (report.photos ?? []).map((photo) => photo.id));
+    const photoIds = [
+      ...Object.values(drafts[id]?.halfDay?.reports ?? {}).flatMap((report) => (report.photos ?? []).map((photo) => photo.id)),
+      ...(((drafts[id]?.halfDay?.report?.photos ?? []) as { id: string }[]).map((photo) => photo.id)),
+    ];
     void deletePhotos(photoIds);
     setDrafts((prev) => {
       const next = { ...prev };

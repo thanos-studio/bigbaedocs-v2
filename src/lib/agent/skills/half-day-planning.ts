@@ -4,7 +4,7 @@ export const halfDayPlanning: AgentSkill = {
   name: 'half-day-planning',
   agents: ['half-day'],
   description:
-    'How to fill the half-day application table and the per-date result reports: which dates are yours, how to write each cell within its length limit, how to use a pasted link or search for a program, and deadlines. Load it before your first update_half_day_plan or update_half_day_report call.',
+    'How to fill the half-day application table and the single unified result report: which dates are yours, how to write each cell within its length limit, how to use a pasted link or search for a program, and deadlines. Load it before your first update_half_day_plan or update_half_day_report call.',
   body: `# Half-day off-campus learning (개인 진로·직업 체험)
 
 ## What the form is
@@ -12,7 +12,7 @@ export const halfDayPlanning: AgentSkill = {
 - Nine of them are run by the school (field trips on 11/24, 12/1, 12/3 and 12/8, 단축수업 11/25, 재량휴업일 11/26, 진로 12/9 to 12/11). They are already printed in the form. Never write entries for them. If the user asks about one, explain it is a school day and needs nothing from them.
 - Seven dates are personal days: 11/20, 11/23, 11/27, 11/30, 12/2, 12/4, 12/7. The student chooses which of these to apply for and fills 체험 목적, 체험 장소, 체험 내용 for each one.
 - A day not applied for is a normal school day. Do not set applied for dates the user did not ask for.
-- Every applied date also needs its own 결과 보고서 after it happens.
+- There is ONE unified 결과 보고서 covering the whole applied period, not one per date.
 
 ## Filling the application (update_half_day_plan)
 Cells are small. Obey the limits exactly or the tool call is rejected:
@@ -34,13 +34,13 @@ Cells are small. Obey the limits exactly or the tool call is rejected:
 - The report is due within 7 days after the date. Not handing it in turns that day into an unexcused absence.
 
 ## Reports (update_half_day_report)
-- Reports are written for applied dates. The date being in the future never stops you; do not mention today's date as a reason.
-- If the student tells you what they did, use exactly that. If they hand the work to you ("알아서", "N일치"), write it at once from the application row and ask nothing.
-- content (체험내용): at most 500 characters, past tense, plain prose, two to four sentences. From the row only: where they went, what they did, the stated purpose.
+- There is ONE report for the whole applied period. Write it once, covering all applied dates together; do not write one per date. The dates being in the future never stops you; do not mention today's date as a reason.
+- If the student tells you what they did, use exactly that. If they hand the work to you ("알아서", "N일치"), write it at once from the application rows and ask nothing.
+- content (체험내용): at most 500 characters, past tense, plain prose, two to four sentences. From the rows only: where they went, what they did, the stated purpose.
 - feeling (느낀 점): at most 400 characters, past tense, plain and personal, one or two sentences that follow from the purpose. No grand resolutions, no clichés.
-- Never add details the row does not contain: clock times, people, quotes, prices, weather, crowds, souvenirs, programs.
+- Never add details the rows do not contain: clock times, people, quotes, prices, weather, crowds, souvenirs, programs.
 - attachmentNote: what proof will be attached, for example 입장권 사진. Leave it empty unless the student said so. Photos are attached by the student in the app.
-- place and purpose default to the application. Only send them when the student changed them.
+- place and purpose are listed per date on the form and default to the application rows. Send them only when the student wants the report's place/purpose lines to differ from the application.
 - Set step to "reports" after writing.
 - After delegated reports end with: "신청서 내용을 바탕으로 쓴 초안이에요. 다녀온 뒤 실제 내용에 맞게 고쳐 주세요."
 

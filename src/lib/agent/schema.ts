@@ -249,19 +249,15 @@ export const halfDayPlanPatchSchema = z.object({
 });
 
 export const halfDayReportPatchSchema = z.object({
-  reports: z
-    .array(
-      z.object({
-        date: personalDateSchema,
-        place: z.string().trim().max(HALF_DAY_LIMITS.reportPlace).optional(),
-        purpose: z.string().trim().max(HALF_DAY_LIMITS.reportPurpose).optional(),
-        content: z.string().trim().max(HALF_DAY_LIMITS.reportContent).optional().describe('체험내용. 다녀온 뒤의 과거형.'),
-        feeling: z.string().trim().max(HALF_DAY_LIMITS.reportFeeling).optional().describe('느낀 점.'),
-        attachmentNote: z.string().trim().max(HALF_DAY_LIMITS.reportAttachment).optional(),
-      })
-    )
-    .min(1)
-    .max(PERSONAL_DATES.length),
+  report: z
+    .object({
+      place: z.string().trim().max(HALF_DAY_LIMITS.reportPlace).optional(),
+      purpose: z.string().trim().max(HALF_DAY_LIMITS.reportPurpose).optional(),
+      content: z.string().trim().max(HALF_DAY_LIMITS.reportContent).optional().describe('체험내용. 다녀온 뒤의 과거형.'),
+      feeling: z.string().trim().max(HALF_DAY_LIMITS.reportFeeling).optional().describe('느낀 점.'),
+      attachmentNote: z.string().trim().max(HALF_DAY_LIMITS.reportAttachment).optional(),
+    })
+    .refine((report) => Object.keys(report).length > 0, 'At least one field must be updated.'),
   step: halfDayStepSchema.optional(),
 });
 
@@ -289,7 +285,7 @@ export const halfDayDraftSchema = z
       .object({
         step: halfDayStepSchema,
         entries: z.record(z.string().max(10), halfDayEntrySchema),
-        reports: z.record(z.string().max(10), halfDayReportSchema),
+        report: halfDayReportSchema,
         safetyAcknowledged: z.boolean(),
       })
       .strict(),

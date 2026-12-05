@@ -6,6 +6,8 @@ import {
   HALF_DAY_SCHOOL,
   formatTableDate,
   getEntry,
+  appliedDates,
+  isSchoolDay,
   reportPlace,
   reportPurpose,
   weekdayOf,
@@ -114,11 +116,21 @@ const SHEET_CSS = `
 .hds-rep-table td.hds-tall{vertical-align:top;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;line-height:1.6;padding:9px 12px}
 .hds-rep-table td.hds-attach{vertical-align:top;padding:9px 12px}
 .hds-rep-table td.hds-attach small{display:block;font-size:13px;margin-bottom:6px}
-.hds-photos{display:flex;justify-content:flex-start;align-items:flex-start;gap:8px;margin-top:8px}
-.hds-photos img{display:block;flex:none;object-fit:cover;border:1px solid #d0d0d0}
+.hds-photos{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:flex-start;gap:8px;margin-top:8px}
+.hds-photos img{display:block;flex:none;object-fit:contain;border:1px solid #d0d0d0}
 .hds-rep-note{margin:44px 0 0 -36px;width:715px;font-size:13.5px;line-height:1.65}
 .hds-rep-note p{margin:0 0 2px;padding-left:1.1em;text-indent:-1.1em}
 .hds-rep-note b{text-decoration:underline}
+`;
+
+/** 인쇄 흐름 모드: 칸 높이를 고정하지 않고 내용만큼 늘린다(브라우저가 A4 장에 나눠 담는다).
+  * 표 행은 장 경계에서 쪼개지지 않게 통째로 다음 장으로 넘긴다.
+  * 보고서 양식은 평소 절대배치(제목·결재란·표를 좌표에 박아 넣음)라 흐름 모드에서는
+  * static 배치로 풀어 줘야 표가 시트 높이를 끌어올린다. */
+const FLOW_CSS = `
+.hds-sheet{height:auto;min-height:${SHEET_HEIGHT}px;overflow:visible;padding-top:196px}
+.hds-rep-body{position:static;margin:0 0 0 72px}
+.hds-rep-table tr,.hds-plan tr{break-inside:avoid;page-break-inside:avoid}
 `;
 
 type Tier = { font: 14 | 13 | 12; className: '' | 'hds-t1' | 'hds-t2'; compact: boolean };
@@ -341,41 +353,75 @@ function koreanDateWithWeekday(iso: string): string {
   return `${year}년 ${month}월 ${day}일 ( ${weekdayOf(iso)}요일 )`;
 }
 
-/** 결과 보고서(5쪽). 신청한 날짜마다 한 장씩, 그날 하루가 기간이다. */
+/**
+ * 보고서(5쪽). 신청한 날 전체를 한 양식에 담는다. 기간은 첫 날~마지막 날이다.
+ * 칸 높이를 고정하지 않고 길이만큼 늘어나며, 인쇄 시 내용이 길면 브라우저가 다음 장으로 자연스럽게 나눠 담는다.
+ * flow=false(미리보기 축소판)일 때만 한 장 높이로 자른다.
+ */
 export function buildReportSheet(
   student: SheetStudent,
   data: HalfDayData,
-  date: string,
-  /** 사진 id → data URL. 아직 못 불러온 사진은 건너뛴다. */
-  photoUrls: Record<string, string> = {}
+  /** 통합 보고서에서는 쓰지 않는다. 이전 호출부 호환을 위해 남겨둔다. */
+  _date?: string,
+  photoUrls: Record<string, string> = {},
+  /** true: 다중 페이지 흐름(인쇄용). false: A4 한 장에 맞춰 자름(미리보기용). */
+  flow = false
 ): string {
-  const report = getReport(data, date);
+  const report = getReport(data);
+  const dates = appliedDates(data);
   const shown = (report.photos ?? []).filter((photo) => photoUrls[photo.id]);
   const row = photoRow(shown);
-  const layout = reportLayout(report.content, report.feeling, row.height, report.attachmentNote);
-  const { font, attach } = layout;
+
+  // 기간 칸: 첫 날부터 마지막 날까지. 하루만 신청했으면 하루를 시작과 끝으로 쓴다.
+  const first = dates[0] ?? HALF_DAY_PERIOD.start;
+  const last = dates[dates.length - 1] ?? HALF_DAY_PERIOD.end;
+  const schoolDays = dates.filter(isSchoolDay).length;
+
+  // 장소·목적 칸: 신청한 날짜별로 한 줄씩. 비어 있는 날은 건너뛴다.
+  const placeLines = dates.flatMap((date) => {
+    const place = getEntry(data, date).place.trim();
+    return place === '' ? [] : [`${formatTableDate(date)} ${place}`];
+  });
+  const purposeLines = dates.flatMap((date) => {
+    const purpose = getEntry(data, date).purpose.trim();
+    return purpose === '' ? [] : [`${formatTableDate(date)} ${purpose}`];
+  });
+  const fallbackPlace = placeLines.length === 0 ? multiline(reportPlace(data)) : multiline(placeLines.join('\n'));
+  const fallbackPurpose = purposeLines.length === 0 ? multiline(reportPurpose(data)) : multiline(purposeLines.join('\n'));
+
+  // 사진은 원래 비율을 지키되 높이만 한정한다. 폭이 모자라면 다음 줄로 넘어간다.
   const photoGrid =
     shown.length === 0
       ? ''
       : `<div class="hds-photos">${shown
           .map((photo, index) => `<img src="${escapeHtml(photoUrls[photo.id])}" alt="" style="width:${row.widths[index]}px;height:${row.height}px">`)
           .join('')}</div>`;
-  const clipped = (text: string, max: number) => `<div style="max-height:${max}px;overflow:hidden">${multiline(text)}</div>`;
+  // 흐름 모드에서는 자르지 않는다. 미리보기 축소판에서는 남은 칸 안에서 잘라 안내문이 보이게 한다.
+  const clip = (text: string, max: number) =>
+    flow ? multiline(text) : `<div style="max-height:${max}px;overflow:hidden">${multiline(text)}</div>`;
+
+  const contentHeight = flow ? undefined : Math.min(REPORT_ROW_MIN_PX.content, 280);
+  const feelingHeight = flow ? undefined : Math.min(REPORT_ROW_MIN_PX.feeling, 210);
+  const attachHeight = flow ? undefined : Math.max(
+    ATTACH_HEIGHT.normal,
+    (shown.length > 0 ? PHOTO_CHROME_PX + row.height : 0) +
+      (report.attachmentNote.trim() === '' ? 0 : Math.min(70, 23 * estimateLines(report.attachmentNote, ATTACH_TEXT_WIDTH / 14.5)))
+  );
 
   return (
-    `<style>${SHEET_CSS}</style>` +
+    `<style>${SHEET_CSS}${flow ? FLOW_CSS : ''}</style>` +
     `<div class="hds-sheet hds-rep">` +
     `<h1 class="hds-rep-title">${escapeHtml(HALF_DAY_REPORT_TITLE)}</h1>` +
     approvalBox('report') +
     `<div class="hds-rep-body"><table class="hds-rep-table">` +
     `<tr class="hds-person-row"><th style="height:32px">인적사항</th><td>${personValue(student)}</td></tr>` +
-    `<tr><th rowspan="2">기 간</th><td style="font-weight:700;height:32px">${koreanDateWithWeekday(date)} ~ ${koreanDateWithWeekday(date)}</td></tr>` +
-    `<tr><td style="height:32px"><b>총 ( 1 )일간</b> &nbsp;※ 일수 산정 시 토·일요일, 공휴일, 휴업일 제외</td></tr>` +
-    `<tr><th>장 소</th><td style="height:32px">${multiline(reportPlace(data, date))}</td></tr>` +
-    `<tr><th>목 적</th><td style="height:48px">${multiline(reportPurpose(data, date))}</td></tr>` +
-    `<tr><th>체험내용</th><td class="hds-tall" style="height:${Math.min(REPORT_ROW_MIN_PX.content, layout.contentMax)}px;font-size:${font}px">${clipped(report.content, layout.contentMax - 18)}</td></tr>` +
-    `<tr><th>느낀 점</th><td class="hds-tall" style="height:${Math.min(REPORT_ROW_MIN_PX.feeling, layout.feelingMax)}px;font-size:${font}px">${clipped(report.feeling, layout.feelingMax - 18)}</td></tr>` +
-    `<tr><td colspan="2" class="hds-attach" style="height:${attach}px"><small>[첨부자료] (사진, 입장권 등의 관련 증빙자료를 반드시 첨부합니다.)</small>${clipped(report.attachmentNote, layout.noteMax)}${photoGrid}</td></tr>` +
+    `<tr><th rowspan="2">기 간</th><td style="font-weight:700;height:32px">${koreanDateWithWeekday(first)} ~ ${koreanDateWithWeekday(last)}</td></tr>` +
+    `<tr><td style="height:32px"><b>총 ( ${schoolDays} )일간</b> &nbsp;※ 일수 산정 시 토·일요일, 공휴일, 휴업일 제외</td></tr>` +
+    `<tr><th>장 소</th><td style="height:32px">${fallbackPlace}</td></tr>` +
+    `<tr><th>목 적</th><td style="height:48px">${fallbackPurpose}</td></tr>` +
+    `<tr><th>체험내용</th><td class="hds-tall"${contentHeight === undefined ? '' : ` style="height:${contentHeight}px"`}>${clip(report.content, 262)}</td></tr>` +
+    `<tr><th>느낀 점</th><td class="hds-tall"${feelingHeight === undefined ? '' : ` style="height:${feelingHeight}px"`}>${clip(report.feeling, 192)}</td></tr>` +
+    `<tr><td colspan="2" class="hds-attach"${attachHeight === undefined ? '' : ` style="height:${attachHeight}px"`}><small>[첨부자료] (사진, 입장권 등의 관련 증빙자료를 반드시 첨부합니다.)</small>${clip(report.attachmentNote ?? '', 70)}${photoGrid}</td></tr>` +
     `</table>` +
     `<div class="hds-rep-note">` +
     `<p>※ 신청서는 교외체험학습 실시 <b>최소 2일 전(토·일요일, 공휴일, 휴업일 제외)</b>까지, 보고서는 <b>실시 후 7일 이내</b>에 제출하여야 합니다.<br>교외체험학습 실시 후 보고서를 제출하지 않으면 해당 기간을 미인정 결석으로 처리합니다.</p>` +
@@ -384,8 +430,7 @@ export function buildReportSheet(
   );
 }
 
-export function sheetFileTitle(student: SheetStudent, kind: 'application' | 'report', date?: string): string {
+export function sheetFileTitle(student: SheetStudent, kind: 'application' | 'report'): string {
   const base = kind === 'application' ? '반일 교외체험학습 신청서' : '교외체험학습 결과 보고서';
-  // ISO 날짜는 Windows/macOS 파일명에서 안전하며 브라우저 PDF 저장 기본 이름으로도 읽기 쉽다.
-  return [base, student.name, date ?? ''].filter(Boolean).join(' ');
+  return [base, student.name].filter(Boolean).join(' ');
 }

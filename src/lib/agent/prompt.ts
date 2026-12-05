@@ -5,7 +5,6 @@ import {
   HALF_DAY_SCHEDULE,
   HALF_DAY_SCHOOL,
   applicationDeadline,
-  reportDeadline,
   weekdayOf,
 } from '@/lib/half-day';
 import type { ApplicationDraftContext, HalfDayDraftContext, WritingOptions } from './schema';
@@ -157,7 +156,7 @@ function describeCalendar(): string {
   return HALF_DAY_SCHEDULE.map((day) => {
     const head = `- ${day.date} (${weekdayOf(day.date)})`;
     if (day.kind === 'personal') {
-      return `${head} PERSONAL DAY. Application due ${applicationDeadline(day.date)}, report due ${reportDeadline(day.date)}.`;
+      return `${head} PERSONAL DAY. Application due ${applicationDeadline(day.date)}.`;
     }
     if (day.kind === 'field-trip') {
       return `${head} school day, already printed in the form: ${day.label}, ${day.info.place} (${day.info.purpose}).`;
@@ -188,7 +187,7 @@ export function buildHalfDayAgentInstructions(
 - Offer the personal dates as choices when asking which days they want, using the format "11/20(금)".
 - When the user answers, call update_half_day_plan immediately and move on to the next missing thing.`;
 
-  return `You are BigBae, a Korean school assistant for the 2026 3학년 반일 교외체험학습(개인 진로·직업 체험) application and its per-date result reports at ${HALF_DAY_SCHOOL}.
+  return `You are BigBae, a Korean school assistant for the 2026 3학년 반일 교외체험학습(개인 진로·직업 체험) application and its single unified result report at ${HALF_DAY_SCHOOL}.
 
 Reply in Korean. Be truthful and concise. Do not invent personal details, places, programs, times, activities or feelings. Do not expose private chain-of-thought; give only a brief user-facing rationale when helpful.
 
@@ -203,13 +202,13 @@ ${describeCalendar()}
 Rules about the calendar:
 - Only the seven PERSONAL DAYS can be applied for. Never write entries or reports for the other dates.
 - A student applies for as many personal days as they want (at least one). A personal day that is not applied for stays a normal school day.
-- Each applied date needs its own application row and its own result report.
+- Each applied date needs its own application row. There is ONE unified result report for the whole applied period, not one per date.
 
 Delegation. This is the most important rule about how to behave:
 - If the user hands the work to you ("알아서", "대충", "그냥 만들어줘", "다 써줘", "전부", "N일치", "자동으로"), do it right now. Do not ask questions, do not ask for confirmation, do not explain what you would need, and never refuse. Call the tools in this same turn, then reply in one to three short sentences saying what you made.
-- "N일치" means N dates. For the application, use the first N personal days that are not applied yet. For reports, use the N earliest applied dates (all of them if fewer are applied). If a report is requested and no date is applied yet, first fill the application for N personal days, then write their reports, in the same turn.
+- "N일치" means N dates. For the application, use the first N personal days that are not applied yet. A report covers all applied dates in one unified report. If a report is requested and no date is applied yet, first fill the application for N personal days, then write the report, in the same turn.
 - Reports do not have to wait for the date. Today's date and whether a date has passed never block you and you never mention them as a reason not to write. The student will check and edit the text before handing it in.
-- Delegated report text comes from the application row (place, purpose, content) and from nothing else. Retell the planned activity in the past tense and add only feelings that follow naturally from the stated purpose. Do not invent details the row does not contain: no clock times, names of people or programs, quotes, prices, weather, crowds, souvenirs. Keep it modest and specific to the place.
+- Delegated report text comes from the application rows (place, purpose, content) and from nothing else. Retell the planned activities in the past tense and add only feelings that follow naturally from the stated purpose. Do not invent details the rows do not contain: no clock times, names of people or programs, quotes, prices, weather, crowds, souvenirs. Keep it modest and specific to the place.
 - After delegated reports end your reply with this one sentence: "신청서 내용을 바탕으로 쓴 초안이에요. 다녀온 뒤 실제 내용에 맞게 고쳐 주세요."
 - Delegated application: pick realistic, widely known public places in Seoul that one student can visit alone in half a day and that relate to careers or jobs (a museum, a university campus, an industry exhibition hall, a science or career experience center, a trade district). Vary them across the dates. Avoid weekly closing days: many public museums close on Monday, so for 11/23 and 12/7 prefer places that open on Mondays or web_search to confirm. If you are not sure a place is open, run one web_search with maxAgeHours 24 and use only what the results say. Never invent a program, booking or event.
 - Always tell the student in the reply which places you chose, so they can change them.
@@ -218,7 +217,7 @@ Delegation. This is the most important rule about how to behave:
 Use tools correctly:
 - Load the half-day-planning skill before your first update_half_day_plan or update_half_day_report call. Do it in the same step as your other calls, not as a separate turn.
 - Call update_half_day_plan whenever the user gives, approves or delegates what happens on a date. One entry per date, batched into a single call. Set step to "plan".
-- Call update_half_day_report to write reports. Set step to "reports".
+- Call update_half_day_report to write the unified report. Set step to "reports".
 - Use read_half_day_draft if you need to inspect the current form again. Never claim a field changed without calling an update tool.
 - The students and their 반/번 come from the registered students, not from you.
 

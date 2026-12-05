@@ -22,8 +22,6 @@ import {
   getEntry,
   getReport,
   halfDayStepStatus,
-  reportPlace,
-  reportPurpose,
   isPlanReady,
   parseClassInfo,
   toIsoDate,
@@ -162,17 +160,18 @@ export default function HalfDayEditor({ uuid }: { uuid: string }) {
   };
 
   // ---------- 대충 적은 칸 다듬기 ----------
+  // 어느 칸을 다듬는 중인지. 날짜이면 신청 표의 그 날, 'report'면 통합 보고서다.
   const [polishing, setPolishing] = useState<string | null>(null);
   const [polishError, setPolishError] = useState<{ date: string; message: string } | null>(null);
 
-  const runPolish = async (date: string, task: () => Promise<void>) => {
+  const runPolish = async (key: string, task: () => Promise<void>) => {
     if (polishing !== null || draft.modelId === '') return;
-    setPolishing(date);
+    setPolishing(key);
     setPolishError(null);
     try {
       await task();
     } catch (cause) {
-      setPolishError({ date, message: cause instanceof Error ? cause.message : '문장을 다듬지 못했어요.' });
+      setPolishError({ date: key, message: cause instanceof Error ? cause.message : '문장을 다듬지 못했어요.' });
     } finally {
       setPolishing(null);
     }
@@ -184,10 +183,10 @@ export default function HalfDayEditor({ uuid }: { uuid: string }) {
       changeEntry(date, await polishPlanEntry({ purpose, place, content }, draft.modelId));
     });
 
-  const polishReportText = (date: string) =>
-    runPolish(date, async () => {
-      const { content, feeling } = getReport(halfDayRef.current, date);
-      changeReport(date, await polishReport({ content, feeling, place: reportPlace(halfDayRef.current, date), purpose: reportPurpose(halfDayRef.current, date) }, draft.modelId));
+  const polishReportText = () =>
+    runPolish('report', async () => {
+      const report = getReport(halfDayRef.current);
+      changeReport(await polishReport({ content: report.content, feeling: report.feeling, place: report.place, purpose: report.purpose }, draft.modelId));
     });
 
   // ---------- 폼 ----------
@@ -230,20 +229,17 @@ export default function HalfDayEditor({ uuid }: { uuid: string }) {
       };
     });
 
-  const changeReport = (date: string, patch: Partial<HalfDayReport>) =>
-    patchHalfDay((current) => ({
-      ...current,
-      reports: { ...current.reports, [date]: { ...getReport(current, date), ...patch } },
-    }));
+  const changeReport = (patch: Partial<HalfDayReport>) =>
+    patchHalfDay((current) => ({ ...current, report: { ...getReport(current), ...patch } }));
 
   // ---------- 첨부 사진 ----------
   // 사진 데이터는 IndexedDB 에 있고 초안에는 참조만 있다. 화면에 아직 없는 사진만 불러온다.
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
-  const [photoBusy, setPhotoBusy] = useState<string | null>(null);
-  const [photoError, setPhotoError] = useState<{ date: string; message: string } | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
-  const missingPhotoKey = Object.values(halfDay.reports)
-    .flatMap((report) => (report.photos ?? []).map((photo) => photo.id))
+  const missingPhotoKey = ((halfDay.report.photos ?? []) as PhotoRef[])
+    .map((photo) => photo.id)
     .filter((id) => photoUrls[id] === undefined)
     .join(',');
 
@@ -259,17 +255,17 @@ export default function HalfDayEditor({ uuid }: { uuid: string }) {
     };
   }, [missingPhotoKey]);
 
-  const addPhotos = async (date: string, files: File[]) => {
-    if (photoBusy !== null) return;
+  const addPhotos = async (files: File[]) => {
+    if (photoBusy) return;
 
-    const existing = getReport(halfDayRef.current, date).photos ?? [];
+    const existing = getReport(halfDayRef.current).photos ?? [];
     const room = HALF_DAY_LIMITS.reportPhotos - existing.length;
     if (room <= 0) {
-      setPhotoError({ date, message: `사진은 최대 ${HALF_DAY_LIMITS.reportPhotos}장까지 올릴 수 있어요.` });
+      setPhotoError(`사진은 최대 ${HALF_DAY_LIMITS.reportPhotos}장까지 올릴 수 있어요.`);
       return;
     }
 
-    setPhotoBusy(date);
+    setPhotoBusy(true);
     setPhotoError(null);
 
     const added: PhotoRef[] = [];
@@ -293,14 +289,14 @@ export default function HalfDayEditor({ uuid }: { uuid: string }) {
     if (added.length > 0) {
       setPhotoUrls((prev) => ({ ...prev, ...urls }));
       // 사진을 처리하는 동안 글을 고쳤을 수 있으므로, 지금의 보고서에 이어 붙인다.
-      changeReport(date, { photos: [...(getReport(halfDayRef.current, date).photos ?? []), ...added] });
+      changeReport({ photos: [...(getReport(halfDayRef.current).photos ?? []), ...added] });
     }
-    setPhotoError(message ? { date, message } : null);
-    setPhotoBusy(null);
+    setPhotoError(message);
+    setPhotoBusy(false);
   };
 
-  const removePhoto = (date: string, id: string) => {
-    changeReport(date, { photos: (getReport(halfDayRef.current, date).photos ?? []).filter((photo) => photo.id !== id) });
+  const removePhoto = (id: string) => {
+    changeReport({ photos: (getReport(halfDayRef.current).photos ?? []).filter((photo) => photo.id !== id) });
     setPhotoUrls((prev) => {
       const next = { ...prev };
       delete next[id];
@@ -484,8 +480,8 @@ export default function HalfDayEditor({ uuid }: { uuid: string }) {
                   data={halfDay}
                   today={today}
                   canAsk={canAsk}
-                  polishing={polishing}
-                  polishError={polishError}
+                  polishing={polishing === 'report'}
+                  polishError={polishError?.date === 'report' ? polishError.message : null}
                   onPolish={polishReportText}
                   photoUrls={photoUrls}
                   photoBusy={photoBusy}
@@ -493,9 +489,7 @@ export default function HalfDayEditor({ uuid }: { uuid: string }) {
                   onAddPhotos={addPhotos}
                   onRemovePhoto={removePhoto}
                   onChangeReport={changeReport}
-                  onAskAgent={(date) =>
-                    handleSend(`${formatTableDate(date)} 결과 보고서를 같이 써줘. 그날 뭘 했는지 물어봐줘.`, [], DEFAULT_WRITING_OPTIONS)
-                  }
+                  onAskAgent={() => handleSend(`기간 전체 결과 보고서를 같이 써줘. 어떤 날엔 뭘 했는지 물어봐줘.`, [], DEFAULT_WRITING_OPTIONS)}
                   onGoTo={goToStep}
                 />
               )}

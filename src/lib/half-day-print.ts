@@ -1,4 +1,4 @@
-import { appliedDates, parseClassInfo, type HalfDayData } from './half-day';
+import { getReport, parseClassInfo, type HalfDayData } from './half-day';
 import {
   SHEET_HEIGHT,
   SHEET_WIDTH,
@@ -33,28 +33,23 @@ export function printApplications(students: SheetStudent[], data: HalfDayData): 
 }
 
 /**
- * 보고서는 학생마다, 신청한 날짜마다 한 장. dates 를 주면 그 날짜만 낸다.
+ * 보고서는 학생마다 한 문서. 신청한 기간 전체를 한 양식에 담는다.
+ * 내용이 길거나 사진이 많으면 A4 여러 장으로 자연스럽게 이어진다.
  * 첨부 사진은 IndexedDB 에 있으므로, 화면에 아직 안 불러온 것만 읽어 온 뒤 양식을 만든다.
  */
 export async function printReports(
   students: SheetStudent[],
   data: HalfDayData,
-  dates: string[] = appliedDates(data),
   loaded: Record<string, string> = {}
 ): Promise<void> {
-  const wanted = dates.flatMap((date) => (data.reports[date]?.photos ?? []).map((photo) => photo.id));
+  const report = getReport(data);
+  const wanted = (report.photos ?? []).map((photo) => photo.id);
   const missing = wanted.filter((id) => loaded[id] === undefined);
   const photoUrls = missing.length === 0 ? loaded : { ...loaded, ...(await getPhotos(missing)) };
 
-  const pages = students.flatMap((student) => dates.map((date) => buildReportSheet(student, data, date, photoUrls)));
+  const pages = students.map((student) => buildReportSheet(student, data, undefined, photoUrls, true));
   if (pages.length === 0) return;
 
   const studentLabel = students.length === 1 ? students[0].name : `${students[0].name} 외 ${students.length - 1}명`;
-  const dateLabel = dates.length === 0 ? '' : dates.length === 1 ? dates[0] : `${dates[0]}-${dates[dates.length - 1]}`;
-  printPages(
-    `교외체험학습 결과 보고서 ${studentLabel}${dateLabel ? ` ${dateLabel}` : ''}`,
-    pages,
-    SHEET_WIDTH,
-    SHEET_HEIGHT
-  );
+  printPages(`교외체험학습 결과 보고서 ${studentLabel}`, pages, SHEET_WIDTH, SHEET_HEIGHT, true);
 }

@@ -1,6 +1,7 @@
 import {
   HALF_DAY_DEFAULT_TITLE,
   HALF_DAY_PERIOD,
+  PERSONAL_DATES,
   appliedDates,
   createEmptyHalfDay,
   formatTableDate,
@@ -218,12 +219,11 @@ export function toTrip(draft: ApplicationDraft, students: Student[]): Trip {
   };
 }
 
-/** 반일 교외체험학습은 신청서와 날짜별 보고서가 한 화면에서 진행되므로 카드에도 진행도를 함께 보여준다. */
+/** 반일 교외체험학습은 신청서와 통합 보고서가 한 화면에서 진행되므로 카드에도 진행도를 함께 보여준다. */
 function toHalfDayTrip(draft: ApplicationDraft, student: string): Trip {
   const dates = appliedDates(draft.halfDay);
-  const reportsDone = dates.length > 0 && dates.every((date) => isReportComplete(draft.halfDay, date));
-  const reportStarted = dates.some((date) => getReport(draft.halfDay, date).content.trim() !== '');
-  const doneCount = dates.filter((date) => isReportComplete(draft.halfDay, date)).length;
+  const reportDone = dates.length > 0 && isReportComplete(draft.halfDay);
+  const reportStarted = getReport(draft.halfDay).content.trim() !== '';
 
   return {
     id: draft.id,
@@ -232,9 +232,9 @@ function toHalfDayTrip(draft: ApplicationDraft, student: string): Trip {
     dateRange: dates.length === 0 ? '신청 날짜 미정' : `${dates.map(formatTableDate).slice(0, 2).join(', ')}${dates.length > 2 ? ` 외 ${dates.length - 2}일` : ''}`,
     student,
     applicationStatus: draft.halfDay.step === 'reports' || draft.halfDay.step === 'review' ? 'done' : 'in-progress',
-    reportStatus: reportsDone ? 'done' : reportStarted ? 'in-progress' : 'none',
-    reportProgress: dates.length > 0 ? `보고서 ${doneCount}/${dates.length}` : undefined,
-    reportPercent: dates.length > 0 ? Math.round((doneCount / dates.length) * 100) : undefined,
+    reportStatus: reportDone ? 'done' : reportStarted ? 'in-progress' : 'none',
+    reportProgress: dates.length > 0 ? `보고서 ${reportDone ? 1 : 0}/1` : undefined,
+    reportPercent: reportDone ? 100 : reportStarted ? 50 : 0,
     lastEdited: formatRelativeTime(draft.updatedAt),
   };
 }
@@ -337,8 +337,45 @@ export function hydrateDraft(id: string, stored?: Partial<ApplicationDraft>): Ap
     ...stored,
     id,
     applicationType,
-    halfDay: { ...base.halfDay, ...stored?.halfDay },
+    halfDay: migrateHalfDay({ ...base.halfDay, ...stored?.halfDay }, base.halfDay),
   };
+}
+
+/**
+ * 반일 보고서를 날짜별에서 통합 한 건으로 옮긴다.
+ * 통합 보고서가 비어 있고 예전 날짜별 보고서가 있다면, 그 글을 이어 붙여 통합 보고서를 채운다.
+ */
+function migrateHalfDay(stored: HalfDayData, base: HalfDayData): HalfDayData {
+  const merged: HalfDayData = {
+    ...base,
+    ...stored,
+    entries: { ...base.entries, ...stored.entries },
+    report: { ...base.report, ...stored.report },
+  };
+
+  if (stored.report.content.trim() === '' && stored.report.feeling.trim() === '') {
+    const dates = PERSONAL_DATES.filter((date) => stored.reports?.[date] !== undefined);
+    const legacy = dates
+      .map((date) => stored.reports?.[date])
+      .filter((report): report is NonNullable<typeof report> => report !== undefined);
+    if (legacy.length > 0) {
+      merged.report = {
+        ...merged.report,
+        content: legacy
+          .map((report) => report.content.trim())
+          .filter((text) => text !== '')
+          .join('\n'),
+        feeling: legacy
+          .map((report) => report.feeling.trim())
+          .filter((text) => text !== '')
+          .join('\n'),
+        place: legacy[0]?.place,
+        purpose: legacy[0]?.purpose,
+      };
+    }
+  }
+
+  return merged;
 }
 
 export function createEmptyDraft(id: string, applicationType: ApplicationType = 'trip'): ApplicationDraft {

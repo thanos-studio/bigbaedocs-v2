@@ -28,6 +28,12 @@ export const HALF_DAY_LIMITS = {
   reportPhotos: 4,
 } as const;
 
+/**
+ * 보고서가 전체 기간을 한 양식에 담는 방식으로 바뀌면서 날짜별 보고서는 더 쓰지 않는다.
+ * 예전 저장본에 남은 날짜별 보고서는 이 키를 읽어 보고서 탭에서 무시한다.
+ */
+export const DATE_REPORTS_LEGACY_KEY = 'byDate' as const;
+
 export type FieldTripInfo = {
   /** 개요 표의 체험 목적 */
   purpose: string;
@@ -278,13 +284,16 @@ export const HALF_DAY_STEPS: { key: HalfDayStep; label: string }[] = [
 export type HalfDayData = {
   step: HalfDayStep;
   entries: Record<string, HalfDayEntry>;
-  reports: Record<string, HalfDayReport>;
+  /** 날짜별로 내지 않고, 전체 기간을 한 양식에 담은 보고서 한 건이다. */
+  report: HalfDayReport;
+  /** 예전 날짜별 보고서. 보존 목적으로만 남겨두며 UI·양식에서는 읽지 않는다. */
+  reports?: Record<string, HalfDayReport>;
   /** 6쪽 안전교육(주의사항)을 읽고 "확인했어요"를 눌렀는지. */
   safetyAcknowledged: boolean;
 };
 
 export function createEmptyHalfDay(): HalfDayData {
-  return { step: 'people', entries: {}, reports: {}, safetyAcknowledged: false };
+  return { step: 'people', entries: {}, report: emptyReport(), safetyAcknowledged: false };
 }
 
 export const emptyEntry = (): HalfDayEntry => ({ applied: false, purpose: '', place: '', content: '' });
@@ -294,17 +303,26 @@ export function getEntry(data: HalfDayData, date: string): HalfDayEntry {
   return data.entries[date] ?? emptyEntry();
 }
 
-export function getReport(data: HalfDayData, date: string): HalfDayReport {
-  return data.reports[date] ?? emptyReport();
+/** 통합 보고서 한 건을 꺼낸다. 항상 존재한다. */
+export function getReport(data: HalfDayData): HalfDayReport {
+  return data.report ?? emptyReport();
 }
 
-/** 보고서의 장소·목적: 직접 고친 값이 있으면 그것, 없으면 신청서 내용. */
-export function reportPlace(data: HalfDayData, date: string): string {
-  return getReport(data, date).place ?? getEntry(data, date).place;
+/** 보고서의 장소·목적: 통합 보고서에 직접 고친 값이 있으면 그것, 없으면 신청서 첫 날 내용. */
+export function reportPlace(data: HalfDayData, date?: string): string {
+  const overridden = getReport(data).place;
+  if (overridden !== undefined && overridden.trim() !== '') return overridden;
+  const dates = appliedDates(data);
+  const key = date ?? dates[0];
+  return key === undefined ? '' : getEntry(data, key).place;
 }
 
-export function reportPurpose(data: HalfDayData, date: string): string {
-  return getReport(data, date).purpose ?? getEntry(data, date).purpose;
+export function reportPurpose(data: HalfDayData, date?: string): string {
+  const overridden = getReport(data).purpose;
+  if (overridden !== undefined && overridden.trim() !== '') return overridden;
+  const dates = appliedDates(data);
+  const key = date ?? dates[0];
+  return key === undefined ? '' : getEntry(data, key).purpose;
 }
 
 const filled = (text: string) => text.trim() !== '';
@@ -318,9 +336,10 @@ export function appliedDates(data: HalfDayData): string[] {
   return PERSONAL_DATES.filter((date) => data.entries[date]?.applied === true);
 }
 
-export function isReportComplete(data: HalfDayData, date: string): boolean {
-  const report = getReport(data, date);
-  return filled(reportPlace(data, date)) && filled(reportPurpose(data, date)) && filled(report.content) && filled(report.feeling);
+/** 통합 보고서가 완성됐는지. 장소·목적은 비어 있으면 신청서 내용으로 채워지므로 글 두 칸만 본다. */
+export function isReportComplete(data: HalfDayData): boolean {
+  const report = getReport(data);
+  return filled(report.content) && filled(report.feeling);
 }
 
 export type PlanIssue = { date: string; missing: ('purpose' | 'place' | 'content')[] };
@@ -344,7 +363,7 @@ export function halfDayStepStatus(data: HalfDayData, studentCount: number): Half
     people: studentCount > 0,
     plan: isPlanReady(data),
     review: isPlanReady(data) && data.safetyAcknowledged,
-    reports: dates.length > 0 && dates.every((date) => isReportComplete(data, date)),
+    reports: dates.length > 0 && isReportComplete(data),
   };
 }
 
@@ -356,7 +375,7 @@ export type PlanPatchInput = {
 };
 
 export type ReportPatchInput = {
-  reports: { date: string; place?: string; purpose?: string; content?: string; feeling?: string; attachmentNote?: string }[];
+  report?: { place?: string; purpose?: string; content?: string; feeling?: string; attachmentNote?: string };
   step?: HalfDayStep;
 };
 
@@ -385,24 +404,23 @@ export function applyPlanPatch(data: HalfDayData, patch: PlanPatchInput): HalfDa
   return { ...data, entries, step: patch.step ?? data.step };
 }
 
-/** 날짜별 보고서 변경을 반영한다. 신청하지 않은 날의 보고서는 만들지 않는다. */
+/** 통합 보고서 변경을 반영한다. 신청한 날이 하나도 없으면 반영하지 않는다. */
 export function applyReportPatch(data: HalfDayData, patch: ReportPatchInput): HalfDayData {
-  const reports = { ...data.reports };
+  if (patch.report === undefined || appliedDates(data).length === 0) return { ...data, step: patch.step ?? data.step };
 
-  for (const item of patch.reports) {
-    if (!isPersonalDate(item.date) || data.entries[item.date]?.applied !== true) continue;
-    const current = getReport({ ...data, reports }, item.date);
-    reports[item.date] = {
-      ...current,
-      ...(item.place === undefined ? {} : { place: item.place }),
-      ...(item.purpose === undefined ? {} : { purpose: item.purpose }),
-      ...(item.content === undefined ? {} : { content: item.content }),
-      ...(item.feeling === undefined ? {} : { feeling: item.feeling }),
-      ...(item.attachmentNote === undefined ? {} : { attachmentNote: item.attachmentNote }),
-    };
-  }
-
-  return { ...data, reports, step: patch.step ?? data.step };
+  const report = getReport(data);
+  return {
+    ...data,
+    report: {
+      ...report,
+      ...(patch.report.place === undefined ? {} : { place: patch.report.place }),
+      ...(patch.report.purpose === undefined ? {} : { purpose: patch.report.purpose }),
+      ...(patch.report.content === undefined ? {} : { content: patch.report.content }),
+      ...(patch.report.feeling === undefined ? {} : { feeling: patch.report.feeling }),
+      ...(patch.report.attachmentNote === undefined ? {} : { attachmentNote: patch.report.attachmentNote }),
+    },
+    step: patch.step ?? data.step,
+  };
 }
 
 // ---------- 인적사항 ----------

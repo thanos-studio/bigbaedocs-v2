@@ -124,17 +124,19 @@ function sanitizeHalfDayPlan(patch: HalfDayPlanPatch): HalfDayPlanPatch {
 }
 
 function sanitizeHalfDayReport(patch: HalfDayReportPatch): HalfDayReportPatch {
+  if (patch.report === undefined) return patch;
+  const { report } = patch;
   return {
     ...patch,
-    reports: patch.reports.map((report) => ({
+    report: {
       ...report,
       ...(report.content === undefined ? {} : { content: sanitizeProse(report.content) }),
       ...(report.feeling === undefined ? {} : { feeling: sanitizeProse(report.feeling) }),
-    })),
+    },
   };
 }
 
-/** 반일 교외체험학습 에이전트 툴: 날짜별 신청 내용과 날짜별 보고서를 채운다. */
+/** 반일 교외체험학습 에이전트 툴: 신청 내용과 통합 보고서 한 건을 채운다. */
 export function createHalfDayTools(
   draft: HalfDayDraftContext,
   availableStudents: AvailableStudent[] = [],
@@ -143,7 +145,7 @@ export function createHalfDayTools(
   const tools = {
     read_half_day_draft: tool({
       description:
-        'Read the current half-day application: which dates are applied, the entries and the reports written so far.',
+        'Read the current half-day application: which dates are applied, the entries and the unified result report written so far.',
       inputSchema: z.object({}),
       execute: async () => draft,
     }),
@@ -185,13 +187,13 @@ export function createHalfDayTools(
     }),
     update_half_day_report: tool({
       description:
-        'Write the result report for applied dates: content (past tense), feeling, and optionally place, purpose and attachmentNote. One report per applied date, batched in one call. Works for any applied date; the date being in the future is not a reason to refuse. This returns a patch for the client to apply; it does not persist data itself.',
+        'Write the single unified result report covering ALL applied dates at once: content (past tense), feeling, and optionally place and purpose. There is ONE report for the whole period, not one per date. Works even if the dates are in the future. This returns a patch for the client to apply; it does not persist data itself.',
       inputSchema: halfDayReportPatchSchema,
       execute: async (patch) => {
         const sanitized = sanitizeHalfDayReport(patch);
         return {
           patch: sanitized,
-          summary: sanitized.reports.map((report) => report.date).join(', '),
+          summary: sanitized.report === undefined ? '' : Object.keys(sanitized.report).join(', '),
         };
       },
     }),
